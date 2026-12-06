@@ -75,6 +75,7 @@ src/screens/LibraryScreen.tsx   drives, folders, file browser
 src/screens/PlayerScreen.tsx    fullscreen player, DJ stage, controls, queue panel
 src/media.ts                 folder listing, media types (port of library.py)
 src/nas.ts                   NAS browsing over Wi-Fi
+src/cache.ts                 NAS files are copied to a temp folder before playing
 nas/phenoplayer.php          helper to copy into NASFlow on the NAS
 src/storageAccess.ts         SSD access: all-files permission or folder picker
 src/settings.ts              settings saved in the app's storage

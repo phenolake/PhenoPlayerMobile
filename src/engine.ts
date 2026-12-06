@@ -3,6 +3,7 @@
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import type { VideoPlayer } from 'expo-video';
+import { isNasFileUrl, localCopy } from './cache';
 import { Cue, cueAt, loadSubtitles } from './subtitles';
 import { findSubFor, Item, nameOf, titleOf } from './media';
 import { DjView, Settings, saveSettings } from './settings';
@@ -174,7 +175,18 @@ export class Engine {
     p.muted = this.s.muted;
     try {
       p.pause();
-      await p.replaceAsync({ uri: entry.uri, metadata: { title: entry.title } });
+      let src = entry.uri;
+      if (isNasFileUrl(src)) {
+        // copy the NAS file to the temp folder first (skipped if it is already there), then play the local copy
+        const hint = setTimeout(() => gen === this.loadGen[i] && this.flash(`Copying to temp: ${entry.title}…`), 600);
+        try {
+          src = await localCopy(src);
+        } finally {
+          clearTimeout(hint);
+        }
+        if (gen !== this.loadGen[i]) return;
+      }
+      await p.replaceAsync({ uri: src, metadata: { title: entry.title } });
     } catch (e: any) {
       if (gen === this.loadGen[i]) this.onError(i, e?.message ?? 'load failed');
       return;

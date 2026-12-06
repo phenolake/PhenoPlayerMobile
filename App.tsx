@@ -3,6 +3,7 @@ import * as NavigationBar from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { cleanTemp } from './src/cache';
 import { Engine } from './src/engine';
 import LibraryScreen from './src/screens/LibraryScreen';
 import PlayerScreen from './src/screens/PlayerScreen';
@@ -19,6 +20,7 @@ export default function App() {
 
   useEffect(() => {
     NavigationBar.setVisibilityAsync('hidden').catch(() => {});
+    cleanTemp();
     engine.restore();
     return () => {
       engine.save();
