@@ -1,0 +1,73 @@
+# PhenoPlayer Mobile (Android / projector)
+
+The Android version of PhenoPlayer Desktop, built with Expo. Made for your Android 11 projector and its remote, and works on Android phones with touch: it opens every folder and file on the external SSD and has the same **DJ crossfade** mode as the desktop app.
+
+## Get the APK (from your phone, no laptop needed)
+
+GitHub builds the APK automatically every time the code changes (`.github/workflows/build-apk.yml`).
+
+1. Open the repository on GitHub and go to **Releases**, or use the link Claude gives you.
+2. Tap the newest **PhenoPlayer-…apk** to download it.
+3. Open the download. Allow "Install unknown apps" for your browser or file manager when Android asks.
+
+To rebuild by hand: go to **Actions → Build APK → Run workflow**.
+
+Builds use Expo's debug signing key, so each new APK installs over the old one and keeps your settings.
+
+### Optional: build on the laptop with Expo instead
+
+```
+npm install
+npx eas-cli login
+npx eas-cli build -p android --profile preview
+```
+
+## First run on the projector
+
+1. Plug in the SSD.
+2. In PhenoPlayer, press **Allow full storage access**. Android opens a settings screen: switch on **Allow access to manage all files**, then press Back.
+3. The SSD appears on the left as **USB drive / SD (XXXX-XXXX)**. Open it and browse.
+   - If the projector has a folder picker, **Pick a folder** also works and is remembered.
+
+## Using it
+
+| Where | Remote (projector) | Touch (phone) |
+|---|---|---|
+| Library | D-pad moves, **OK** opens a folder or plays from that file (the rest of the folder is queued). **Back** goes up a folder. | Tap to open or play. ⤵ = play next, ＋ = add to queue. |
+| Player, controls hidden | **OK** shows the controls. **← / →** seek 10 s. **↑ / ↓** change the volume. | Tap the middle to show the controls. Tap the left or right edge to seek 10 s, the top or bottom edge for volume. |
+| Player, controls shown | Buttons hide after 5 s. **Back** hides them, then returns to the library (playback continues). | Tap the progress bar to jump to that point. |
+| DJ mode | In the last 5–30 s of a song, the next one starts in a corner picture-in-picture (or split screen) while the sound crossfades. Select the small video, or **Switch now**, to jump to it straight away. | Same. Tap the small video to switch. |
+
+## Features
+
+- **Playback:** 4K / 1080p / 720p badge in the top-left corner (toggle **4K badge**). Fit / Fill / Stretch. **Rotate** on phones: auto / wide / tall.
+- **Queue:** shuffle, repeat off / all / one. Reorder or remove items in the **Queue** panel.
+- **Playlists:** **Save playlist** stores the queue as a `.m3u`. Saved playlists are listed in the library, and any `.m3u` on the drive opens with **OK** or a tap.
+- **Subtitles:** a `.srt / .vtt / .ass / .ssa` with the same name as the video (`movie.srt`, `movie.en.srt`) loads automatically and shows a **SUB** tag in the library. **Subs** cycles subtitle file → subtitles inside the file → off. **Sub − / Sub +** shift the timing by 100 ms.
+- **Tracks:** the **Audio** button switches between multi-language audio tracks.
+- **Screenshots:** **📷 Screenshot** saves the current frame to Gallery › PhenoPlayer.
+- **DJ mode:** on or off, crossfade 5–30 s, picture-in-picture or split view.
+- **Resume:** reopening the app restores the last queue, paused at the same song and position.
+- **Launchers:** shows in both the normal Android launcher and Android TV launchers.
+
+## Known limits
+
+- Playlists saved by PhenoPlayer Desktop contain Windows paths (`Z:\…`). Those entries are skipped on Android. Playlists using relative paths work when the `.m3u` sits on the SSD with the videos.
+- Subtitle styling (colours, positions) from `.ass` files is simplified to plain white text.
+
+## Files
+
+```
+App.tsx                      app entry: two video decks + screens
+src/engine.ts                queue, repeat/shuffle, DJ crossfade (port of phenoplayer/engine.py)
+src/screens/LibraryScreen.tsx   drives, folders, file browser
+src/screens/PlayerScreen.tsx    fullscreen player, DJ stage, controls, queue panel
+src/media.ts                 folder listing, media types (port of library.py)
+src/storageAccess.ts         SSD access: all-files permission or folder picker
+src/settings.ts              settings saved in the app's storage
+src/subtitles.ts             .srt / .vtt / .ass parser for subtitle files
+src/playlists.ts             .m3u save / open
+.github/workflows/build-apk.yml   builds the APK on GitHub
+plugins/withTvLauncher.js    TV launcher entry, remote-only devices
+eas.json                     APK build profile
+```
