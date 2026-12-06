@@ -29,6 +29,17 @@ npx eas-cli build -p android --profile preview
 3. The SSD appears on the left as **USB drive / SD (XXXX-XXXX)**. Open it and browse.
    - If the projector has a folder picker, **Pick a folder** also works and is remembered.
 
+## Your WD My Cloud NAS over Wi-Fi
+
+PhenoPlayer streams folders from the NAS through a small helper, `nas/phenoplayer.php`, that sits next to NASFlow. It can only list folders and send files, and it works with 4K files larger than 2 GB.
+
+1. **Put the helper on the NAS (once).** Copy `phenoplayer.php` into `\\MYCLOUD\Public\nasflow\`.
+   - From a phone: download https://raw.githubusercontent.com/phenolake/PhenoPlayerMobile/main/nas/phenoplayer.php, then use NASFlow's **Turbo Uploader** to upload it into `Public/nasflow`.
+2. **Check it.** Opening http://192.168.1.37/nasflow/phenoplayer.php should show `"ok":true`.
+3. **Connect.** In PhenoPlayer, go to **NAS (Wi-Fi) → Add NAS**, keep `192.168.1.37`, and press **Connect**. Your shares (Public, …) appear like a drive. Play all, shuffle, subtitles, DJ mode and playlists all work.
+
+The phone or projector must be on the same Wi-Fi as the NAS.
+
 ## Using it
 
 | Where | Remote (projector) | Touch (phone) |
@@ -63,6 +74,8 @@ src/engine.ts                queue, repeat/shuffle, DJ crossfade (port of phenop
 src/screens/LibraryScreen.tsx   drives, folders, file browser
 src/screens/PlayerScreen.tsx    fullscreen player, DJ stage, controls, queue panel
 src/media.ts                 folder listing, media types (port of library.py)
+src/nas.ts                   NAS browsing over Wi-Fi
+nas/phenoplayer.php          helper to copy into NASFlow on the NAS
 src/storageAccess.ts         SSD access: all-files permission or folder picker
 src/settings.ts              settings saved in the app's storage
 src/subtitles.ts             .srt / .vtt / .ass parser for subtitle files

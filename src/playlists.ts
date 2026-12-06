@@ -42,7 +42,7 @@ export function deletePlaylist(uri: string) {
 
 /** Read a .m3u. Relative paths are resolved next to the playlist (works for file:// locations). */
 export async function readPlaylist(uri: string): Promise<PlEntry[]> {
-  const raw = (await new File(uri).text()).replace(/^﻿/, '').replace(/\r/g, '');
+  const raw = (/^https?:/i.test(uri) ? await (await fetch(uri)).text() : await new File(uri).text()).replace(/^﻿/, '').replace(/\r/g, '');
   const base = parentOf(uri);
   const out: PlEntry[] = [];
   let title = '';

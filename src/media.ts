@@ -1,5 +1,6 @@
 // Folder browsing and media detection (port of phenoplayer/library.py).
 import { Directory } from 'expo-file-system';
+import { nasList } from './nas';
 
 export const VIDEO_EXT = new Set([
   'mp4', 'mkv', 'webm', 'mov', 'avi', 'ts', 'm2ts', 'mts', 'wmv', 'flv', 'm4v', 'mpg', 'mpeg', '3gp', 'vob', 'ogv',
@@ -101,6 +102,12 @@ export function findSubFor(uri: string): string | undefined {
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
+/** Local folder or NAS folder. */
+export async function listAny(uri: string): Promise<Item[]> {
+  if (uri.startsWith('nas:')) return nasList(uri);
+  return listDir(uri);
+}
+
 /** All media under a folder (sub-folders included), in folder order. Yields to the UI between folders. */
 export async function collectMedia(uri: string, limit = 5000, onProgress?: (n: number) => void): Promise<Item[]> {
   const found: Item[] = [];
@@ -108,7 +115,7 @@ export async function collectMedia(uri: string, limit = 5000, onProgress?: (n: n
     if (found.length >= limit || depth > 12) return;
     let items: Item[] = [];
     try {
-      items = listDir(u);
+      items = await listAny(u);
     } catch {
       return;
     }

@@ -1,10 +1,11 @@
 // Folder library: SSD / USB drives, saved folders, playlists and a file browser.
 // Works with a TV / projector remote (D-pad + OK) and with touch on phones.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, BackHandler, FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import FocusButton from '../components/FocusButton';
 import { Engine, EngineState } from '../engine';
-import { collectMedia, isAudio, Item, listDir } from '../media';
+import { collectMedia, isAudio, Item, listAny } from '../media';
+import { DEFAULT_NAS, helperUrl, isNas, nasFolderUri, nasPing } from '../nas';
 import { deletePlaylist, listPlaylists, readPlaylist, SavedPlaylist } from '../playlists';
 import { saveSettings } from '../settings';
 import { hasDirectAccess, pickFolder, requestDirectAccess, Root, storageRoots } from '../storageAccess';
@@ -24,6 +25,10 @@ export default function LibraryScreen({ engine, state, onOpenPlayer }: Props) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [direct, setDirect] = useState(false);
+  const [nasOpen, setNasOpen] = useState(false);
+  const [nasIp, setNasIp] = useState(DEFAULT_NAS);
+  const [nasMsg, setNasMsg] = useState('');
+  const [loading, setLoading] = useState(false);
 
   const refreshRoots = useCallback(() => {
     const ok = hasDirectAccess();
@@ -42,14 +47,42 @@ export default function LibraryScreen({ engine, state, onOpenPlayer }: Props) {
 
   useEffect(() => {
     if (!here) return setItems([]);
-    try {
-      setError('');
-      setItems(listDir(here.uri));
-    } catch (e: any) {
-      setItems([]);
-      setError(`Can't open this folder: ${e?.message ?? e}`);
-    }
+    let live = true;
+    setError('');
+    setLoading(true);
+    listAny(here.uri)
+      .then((list) => live && setItems(list))
+      .catch((e: any) => {
+        if (!live) return;
+        setItems([]);
+        setError(isNas(here.uri) ? `Can't open this NAS folder: ${e?.message ?? e}. Is the NAS on and on the same Wi-Fi?` : `Can't open this folder: ${e?.message ?? e}`);
+      })
+      .finally(() => live && setLoading(false));
+    return () => {
+      live = false;
+    };
   }, [here?.uri]);
+
+  const connectNas = async () => {
+    const url = helperUrl(nasIp);
+    setNasMsg('Connecting…');
+    const err = await nasPing(url);
+    if (err) return setNasMsg(err);
+    const label = `NAS ${nasIp.replace(/^https?:\/\//, '').split('/')[0]}`;
+    if (!s.nas.some((n) => n.uri === url)) {
+      s.nas = [...s.nas, { uri: url, label }];
+      saveSettings(s);
+    }
+    setNasMsg('');
+    setNasOpen(false);
+    setStack([{ uri: nasFolderUri(url), label }]);
+  };
+
+  const removeNas = (url: string) => {
+    s.nas = s.nas.filter((n) => n.uri !== url);
+    saveSettings(s);
+    setStack([]);
+  };
 
   // Remote / phone BACK goes up one folder
   useEffect(() => {
@@ -158,6 +191,34 @@ export default function LibraryScreen({ engine, state, onOpenPlayer }: Props) {
       <FocusButton icon="＋" label="Pick a folder" onPress={addFolder} />
       {direct && <FocusButton icon="⟳" label="Refresh drives" onPress={refreshRoots} />}
 
+      <Text style={styles.section}>NAS (WI-FI)</Text>
+      {s.nas.map((n) => (
+        <FocusButton key={n.uri} icon="🗄" label={n.label} onPress={() => setStack([{ uri: nasFolderUri(n.uri), label: n.label }])} active={!!here && here.uri.startsWith('nas:' + n.uri)} />
+      ))}
+      {nasOpen ? (
+        <View style={styles.nasBox}>
+          <Text style={styles.hintLeft}>NAS IP address</Text>
+          <TextInput
+            value={nasIp}
+            onChangeText={setNasIp}
+            onSubmitEditing={connectNas}
+            keyboardType="url"
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={styles.input}
+            placeholder="192.168.1.37"
+            placeholderTextColor={C.text2}
+          />
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            <FocusButton label="Connect" onPress={connectNas} style={{ flex: 1 }} active activeColor={C.green} />
+            <FocusButton label="Cancel" onPress={() => { setNasOpen(false); setNasMsg(''); }} />
+          </View>
+          {!!nasMsg && <Text style={[styles.hintLeft, { color: nasMsg.startsWith('Connecting') ? C.text2 : C.accent2 }]}>{nasMsg}</Text>}
+        </View>
+      ) : (
+        <FocusButton icon="＋" label={s.nas.length ? 'Add another NAS' : 'Add NAS (192.168.1.37)'} onPress={() => setNasOpen(true)} />
+      )}
+
       <Text style={styles.section}>PLAYLISTS</Text>
       {!playlists.length && <Text style={styles.hintLeft}>Save the queue from the player (Save playlist), or open any .m3u on the drive.</Text>}
       {playlists.map((p) => (
@@ -197,6 +258,9 @@ export default function LibraryScreen({ engine, state, onOpenPlayer }: Props) {
             <FocusButton icon="🔀" label="Shuffle" onPress={() => playFolder(here.uri, true)} />
           </>
         )}
+        {stack.length === 1 && isNas(here.uri) && (
+          <FocusButton icon="✕" label={compact ? undefined : 'Forget'} onPress={() => removeNas(here.uri.slice(4).split('#')[0])} />
+        )}
         {roots.find((r) => r.uri === here.uri && r.kind === 'saved') && stack.length === 1 && (
           <FocusButton icon="✕" label={compact ? undefined : 'Forget'} onPress={() => { removeSaved(here.uri); setStack([]); }} />
         )}
@@ -207,10 +271,10 @@ export default function LibraryScreen({ engine, state, onOpenPlayer }: Props) {
           <FocusButton icon="🔀" label="Shuffle" onPress={() => playFolder(here.uri, true)} style={{ flex: 1 }} />
         </View>
       )}
-      {busy ? (
+      {busy || loading ? (
         <View style={styles.center}>
           <ActivityIndicator color={C.accent} size="large" />
-          <Text style={styles.hint}>{busy}</Text>
+          <Text style={styles.hint}>{busy || 'Loading…'}</Text>
         </View>
       ) : (
         <FlatList
@@ -305,6 +369,8 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
   welcome: { color: C.text, fontSize: 24, fontWeight: '700' },
   hint: { color: C.text2, fontSize: 15, textAlign: 'center', padding: 12 },
+  nasBox: { gap: 6, padding: 10, borderRadius: 12, backgroundColor: C.panel2 },
+  input: { color: C.text, fontSize: 16, borderWidth: 2, borderColor: C.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: C.bg },
   hintLeft: { color: C.text2, fontSize: 13, paddingVertical: 4 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
   rowMain: {

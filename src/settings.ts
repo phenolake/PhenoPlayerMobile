@@ -10,6 +10,7 @@ export type SavedEntry = { uri: string; title: string; sub?: string };
 
 export type Settings = {
   folders: SavedFolder[];
+  nas: SavedFolder[]; // NAS helper addresses (uri = helper url)
   volume: number; // 0..1
   muted: boolean;
   djMode: boolean;
@@ -28,6 +29,7 @@ export type Settings = {
 
 export const DEFAULTS: Settings = {
   folders: [],
+  nas: [],
   volume: 1,
   muted: false,
   djMode: true,

@@ -53,9 +53,13 @@ export function parseSubtitles(raw: string, ext: string): Cue[] {
 }
 
 export async function loadSubtitles(uri: string): Promise<Cue[]> {
-  const ext = uri.split('?')[0].split('.').pop()?.toLowerCase() ?? 'srt';
-  const raw = await new File(uri).text();
-  return parseSubtitles(raw, decodeURIComponent(ext));
+  let name = uri;
+  try {
+    name = decodeURIComponent(uri);
+  } catch {}
+  const ext = (name.match(/\.([a-z0-9]+)$/i)?.[1] ?? name.split('?')[0].split('.').pop() ?? 'srt').toLowerCase();
+  const raw = /^https?:/i.test(uri) ? await (await fetch(uri)).text() : await new File(uri).text();
+  return parseSubtitles(raw, ext);
 }
 
 /** Text to show at time t (binary search; cues are sorted by start). */
