@@ -27,8 +27,10 @@ function isCopy(uri: string) {
 
 let dir: Directory | null = null;
 let usingFallback = false;
+let lastTry = 0;
 function tempDir() {
-  if (dir && !usingFallback) return dir;
+  if (dir && (!usingFallback || Date.now() - lastTry < 30000)) return dir;
+  lastTry = Date.now();
   try {
     const d = new Directory(DOWNLOAD_TEMP);
     if (!d.exists) d.create({ intermediates: true });
@@ -59,7 +61,8 @@ function nameFor(uri: string, key: string) {
     path = decodeURIComponent(isNasFileUrl(uri) ? (uri.split('path=')[1] ?? '').split('&')[0] : uri);
   } catch {}
   // readable name: "Song name ~k3x9a.mp4" (the short code keeps two different files with the same name apart)
-  const base = (path.split('/').pop() || 'media').replace(/[\\/:*?"<>|#%]+/g, '_');
+  // only plain characters: Android's file layer rejects names with [ ] { } ^ etc. (that crashed 1.2.0 at start-up)
+  const base = (path.split('/').pop() || 'media').replace(/[^A-Za-z0-9 ._()\-]+/g, '_').replace(/_+/g, '_');
   const dot = base.lastIndexOf('.');
   const stem = (dot > 0 ? base.slice(0, dot) : base).slice(0, 80).trim();
   const ext = dot > 0 ? base.slice(dot) : '';
@@ -142,6 +145,14 @@ export function onCopyChange(fn: () => void) {
 }
 
 export function copyState(uri: string): CopyState {
+  try {
+    return copyStateUnsafe(uri);
+  } catch {
+    return 'none'; // never let a status check break the screen
+  }
+}
+
+function copyStateUnsafe(uri: string): CopyState {
   if (!needsCopy(uri)) return 'none';
   const name = tempName(uri);
   if (inflight.has(name)) return 'copying';

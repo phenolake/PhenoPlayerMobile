@@ -99,7 +99,14 @@ export class Engine {
     this.subs.push({ remove: onCopyChange(() => this.emit()) as () => void });
     onLowSpace(() => this.flash('Phone storage almost full — stopped copying queued videos'));
     this.snapshot = this.buildState();
-    this.timer = setInterval(() => this.tick(), TICK_MS);
+    this.timer = setInterval(() => {
+      try {
+        this.tick();
+      } catch (e: any) {
+        // an error inside a timer would close the app: report it instead
+        if (!this.message) this.flash(`Player error: ${e?.message ?? e}`);
+      }
+    }, TICK_MS);
   }
 
   destroy() {
