@@ -51,6 +51,7 @@ export type EngineState = {
   hasExtSub: boolean;
   settings: Settings;
   mark: Mark; // start / end marks of the current video
+  surfaceGen: [number, number]; // bumped to give a deck a fresh video surface after a playback error
 };
 
 export class Engine {
@@ -69,6 +70,8 @@ export class Engine {
   private preloadId: number | null = null;
   private pendingSeek: [number | null, number | null] = [null, null];
   private lastPos = 0;
+  private surfaceGen: [number, number] = [0, 0];
+  private retried = new Map<number, number>(); // entry id -> position it was retried at
   private ended = false;
   private message = '';
   private messageTimer: any = null;
@@ -154,6 +157,7 @@ export class Engine {
       hasExtSub: this.cues.length > 0 && this.cuesFor === this.currentId,
       settings: this.s,
       mark: cur ? getMark(cur.uri) : {},
+      surfaceGen: [this.surfaceGen[0], this.surfaceGen[1]],
     };
   }
 
@@ -227,8 +231,16 @@ export class Engine {
     try {
       p.pause();
       p.volume = 0;
-      p.replace(null, true);
     } catch {}
+    // Release the video a moment later, not while the other deck is resizing to fullscreen:
+    // releasing both at once can make Android fail with "Detaching surface timed out".
+    const gen = this.loadGen[i];
+    setTimeout(() => {
+      if (gen !== this.loadGen[i]) return; // the deck was reused meanwhile
+      try {
+        p.replace(null, true);
+      } catch {}
+    }, 1500);
   }
 
   // ------------------------------------------------------------- queue
@@ -685,15 +697,32 @@ export class Engine {
   }
 
   private onError(i: number, err: string) {
+    // a deck that failed gets a fresh video surface, so it can play again (otherwise it stays stuck at 0:00)
+    this.surfaceGen[i]++;
     if (i !== this.active) {
       if (this.mixing || this.preloadId != null) this.cancelMix();
+      this.loadGen[i]++;
+      this.deckUri[i] = null;
+      this.emit();
       return;
     }
     const cur = this.current;
-    this.flash(`Can't play “${cur?.title ?? 'file'}” (${err}) — skipping`);
+    this.loadGen[i]++;
     this.deckUri[i] = null;
+    // first error on this song (often a passing decoder / surface hiccup): try it again from the same point
+    if (cur && !this.retried.has(cur.id)) {
+      const at = this.lastPos;
+      this.retried.set(cur.id, at);
+      this.flash(`Playback problem — retrying “${cur.title}”…`);
+      setTimeout(() => {
+        const idx = this.queue.findIndex((e) => e.id === cur.id);
+        if (this.currentId === cur.id && idx >= 0) this.playIndex(idx, at);
+      }, 900);
+      return;
+    }
+    this.flash(`Can't play “${cur?.title ?? 'file'}” (${err}) — skipping`);
     const n = this.manualNextIndex();
-    if (n != null && n !== this.index) setTimeout(() => this.playIndex(n), 700);
+    if (n != null && n !== this.index) setTimeout(() => this.playIndex(n), 900);
     else this.stop();
   }
 
@@ -764,6 +793,8 @@ export class Engine {
       }
     }
     this.lastPos = pos;
+    const cid = this.currentId;
+    if (cid != null && this.retried.has(cid) && d.playing && pos > (this.retried.get(cid) ?? 0) + 15) this.retried.delete(cid);
 
     // remember where we are every ~5 s so the next launch resumes here
     if (++this.saveCounter >= 25) {

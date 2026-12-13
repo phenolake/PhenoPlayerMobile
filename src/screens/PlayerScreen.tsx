@@ -119,6 +119,7 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
       {[0, 1].map((i) => (
         <View key={i} style={[deckStyle(i), { zIndex: i === main ? 1 : 2 }]}>
           <VideoView
+            key={`deck${i}-${state.surfaceGen[i]}`}
             player={engine.decks[i]}
             style={StyleSheet.absoluteFill}
             contentFit={fit}
