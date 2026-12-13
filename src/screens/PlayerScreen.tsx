@@ -30,6 +30,7 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
   const [controls, setControls] = useState(true);
   const [queueOpen, setQueueOpen] = useState(false);
   const [copiesOpen, setCopiesOpen] = useState(false);
+  const [more, setMore] = useState(false);
   const pendingCopies = getCopyJobs().filter((j) => j.state === 'waiting' || j.state === 'copying' || j.state === 'paused').length;
   const [catcherKey, setCatcherKey] = useState(0);
   const [barW, setBarW] = useState(1);
@@ -213,61 +214,69 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
               <Text style={styles.time}>{fmt(state.duration)}</Text>
             </View>
 
-            <View style={styles.btnRow}>
-              <FocusButton big icon="⏮" onPress={() => engine.prev()} onFocus={poke} />
-              <FocusButton big icon="⟲" label="10" onPress={() => engine.seekBy(-10)} onFocus={poke} />
+            {/* minimal controls; everything else is under "⋯ More" */}
+            <View style={[styles.btnRow, { flexWrap: 'nowrap', justifyContent: 'center' }]}>
+              <FocusButton big={!compact} icon="⏮" onPress={() => engine.prev()} onFocus={poke} />
+              <FocusButton big={!compact} icon="⟲" label="10" onPress={() => engine.seekBy(-10)} onFocus={poke} />
               <FocusButton big preferredFocus icon={state.playing ? '❚❚' : '▶'} onPress={() => engine.togglePause()} onFocus={poke} />
-              <FocusButton big icon="⟳" label="30" onPress={() => engine.seekBy(30)} onFocus={poke} />
-              <FocusButton big icon="⏭" onPress={() => engine.next()} onFocus={poke} />
-              {state.mixing && <FocusButton big label="Switch now" active activeColor={C.accent2} onPress={() => engine.switchNow()} onFocus={poke} />}
-              <View style={{ flex: 1 }} />
-              <FocusButton icon="🔉" onPress={() => engine.setVolume(s.volume - 0.1)} onFocus={poke} />
-              <FocusButton icon={s.muted ? '🔇' : '🔊'} label={`${Math.round(s.volume * 100)}`} onPress={() => engine.toggleMute()} onFocus={poke} />
-              <FocusButton icon="🔊" label="+" onPress={() => engine.setVolume(s.volume + 0.1)} onFocus={poke} />
+              <FocusButton big={!compact} icon="⟳" label="30" onPress={() => engine.seekBy(30)} onFocus={poke} />
+              <FocusButton big={!compact} icon="⏭" onPress={() => engine.next()} onFocus={poke} />
+              {state.mixing && !compact && <FocusButton big label="Switch now" active activeColor={C.accent2} onPress={() => engine.switchNow()} onFocus={poke} />}
             </View>
+            {state.mixing && compact && (
+              <View style={[styles.btnRow, { justifyContent: 'center' }]}>
+                <FocusButton label="Switch now" active activeColor={C.accent2} onPress={() => engine.switchNow()} onFocus={poke} />
+              </View>
+            )}
 
-            <View style={styles.btnRow}>
+            <View style={[styles.btnRow, { justifyContent: 'center' }]}>
               <FocusButton
-                label={mk.start != null ? `Start ${fmt(mk.start)} ✓` : 'Set start'}
+                label={mk.start != null ? `Start ${fmt(mk.start)}` : 'Set start'}
                 active={mk.start != null}
                 activeColor={C.green}
                 onPress={() => engine.markStart()}
                 onFocus={poke}
               />
               <FocusButton
-                label={mk.end != null ? `End ${fmt(mk.end)} ✓` : 'Set end'}
+                label={mk.end != null ? `End ${fmt(mk.end)}` : 'Set end'}
                 active={mk.end != null}
                 activeColor={C.green}
                 onPress={() => engine.markEnd()}
                 onFocus={poke}
               />
-              {hasMark && <FocusButton label="Clear marks" onPress={() => engine.clearMarks()} onFocus={poke} />}
-            </View>
-
-            <View style={styles.btnRow}>
-              <FocusButton label={s.djMode ? 'DJ on' : 'DJ off'} active={s.djMode} activeColor={C.accent2} onPress={() => engine.setDj(!s.djMode)} onFocus={poke} />
-              <FocusButton label={`Fade ${s.djOverlap}s`} onPress={() => engine.cycleOverlap()} onFocus={poke} />
-              <FocusButton label={s.djView === 'pip' ? 'View: PIP' : 'View: Split'} onPress={() => engine.toggleDjView()} onFocus={poke} />
-              <FocusButton label={`Aspect: ${s.aspect}`} onPress={() => engine.cycleAspect()} onFocus={poke} />
-              <FocusButton label="Audio" onPress={() => engine.cycleAudioTrack()} onFocus={poke} />
-              <FocusButton label="Subs" active={state.hasExtSub && s.extSubs} onPress={() => engine.cycleSubtitle()} onFocus={poke} />
-              <FocusButton label="Sub −" onPress={() => engine.adjustSubDelay(-0.1)} onFocus={poke} />
-              <FocusButton label="Sub +" onPress={() => engine.adjustSubDelay(0.1)} onFocus={poke} />
-              <FocusButton label={`Repeat: ${s.repeat}`} active={s.repeat !== 'off'} onPress={() => engine.cycleRepeat()} onFocus={poke} />
-              <FocusButton label="Shuffle" onPress={() => engine.shuffle()} onFocus={poke} />
-              <FocusButton label={s.showBadge ? '4K badge ✓' : '4K badge'} onPress={() => engine.toggleBadge()} onFocus={poke} />
-              <FocusButton label="📷 Screenshot" onPress={() => engine.screenshot()} onFocus={poke} />
-              <FocusButton label="Save playlist" onPress={savePl} onFocus={poke} />
-              <FocusButton label={rotate === 'auto' ? 'Rotate: auto' : rotate === 'landscape' ? 'Rotate: wide' : 'Rotate: tall'} onPress={cycleRotate} onFocus={poke} />
               <FocusButton label="Queue" active={queueOpen} onPress={() => { setCopiesOpen(false); setQueueOpen((q) => !q); }} onFocus={poke} />
               <FocusButton
-                label={pendingCopies ? `⇣ Copies (${pendingCopies})` : '⇣ Copies'}
+                label={pendingCopies ? `⇣ ${pendingCopies}` : '⇣ Copies'}
                 active={copiesOpen}
                 onPress={() => { setQueueOpen(false); setCopiesOpen((c) => !c); }}
                 onFocus={poke}
               />
-              <FocusButton label="Library" onPress={onOpenLibrary} onFocus={poke} />
+              <FocusButton label={more ? '✕ Less' : '⋯ More'} active={more} onPress={() => setMore((m) => !m)} onFocus={poke} />
             </View>
+
+            {more && (
+              <View style={styles.btnRow}>
+                {hasMark && <FocusButton label="Clear marks" onPress={() => engine.clearMarks()} onFocus={poke} />}
+                <FocusButton icon="🔉" onPress={() => engine.setVolume(s.volume - 0.1)} onFocus={poke} />
+                <FocusButton icon={s.muted ? '🔇' : '🔊'} label={`${Math.round(s.volume * 100)}`} onPress={() => engine.toggleMute()} onFocus={poke} />
+                <FocusButton icon="🔊" label="+" onPress={() => engine.setVolume(s.volume + 0.1)} onFocus={poke} />
+                <FocusButton label={s.djMode ? 'DJ on' : 'DJ off'} active={s.djMode} activeColor={C.accent2} onPress={() => engine.setDj(!s.djMode)} onFocus={poke} />
+                <FocusButton label={`Fade ${s.djOverlap}s`} onPress={() => engine.cycleOverlap()} onFocus={poke} />
+                <FocusButton label={s.djView === 'pip' ? 'View: PIP' : 'View: Split'} onPress={() => engine.toggleDjView()} onFocus={poke} />
+                <FocusButton label={`Aspect: ${s.aspect}`} onPress={() => engine.cycleAspect()} onFocus={poke} />
+                <FocusButton label="Audio" onPress={() => engine.cycleAudioTrack()} onFocus={poke} />
+                <FocusButton label="Subs" active={state.hasExtSub && s.extSubs} onPress={() => engine.cycleSubtitle()} onFocus={poke} />
+                <FocusButton label="Sub −" onPress={() => engine.adjustSubDelay(-0.1)} onFocus={poke} />
+                <FocusButton label="Sub +" onPress={() => engine.adjustSubDelay(0.1)} onFocus={poke} />
+                <FocusButton label={`Repeat: ${s.repeat}`} active={s.repeat !== 'off'} onPress={() => engine.cycleRepeat()} onFocus={poke} />
+                <FocusButton label="Shuffle" onPress={() => engine.shuffle()} onFocus={poke} />
+                <FocusButton label={s.showBadge ? '4K badge ✓' : '4K badge'} onPress={() => engine.toggleBadge()} onFocus={poke} />
+                <FocusButton label="📷 Screenshot" onPress={() => engine.screenshot()} onFocus={poke} />
+                <FocusButton label="Save playlist" onPress={savePl} onFocus={poke} />
+                <FocusButton label={rotate === 'auto' ? 'Rotate: auto' : rotate === 'landscape' ? 'Rotate: wide' : 'Rotate: tall'} onPress={cycleRotate} onFocus={poke} />
+                <FocusButton label="Library" onPress={onOpenLibrary} onFocus={poke} />
+              </View>
+            )}
           </View>
 
           {queueOpen && (

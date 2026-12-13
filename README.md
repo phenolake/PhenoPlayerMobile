@@ -46,7 +46,7 @@ The phone or projector must be on the same Wi-Fi as the NAS.
 |---|---|---|
 | Library | D-pad moves, **OK** opens a folder or plays from that file (the rest of the folder is queued). **Back** goes up a folder. | Tap to open or play. ⤵ = play next, ＋ = add to queue. |
 | Player, controls hidden | **OK** shows the controls. **← / →** seek 10 s. **↑ / ↓** change the volume. | Tap the middle to show the controls. Tap the left or right edge to seek 10 s, the top or bottom edge for volume. |
-| Player, controls shown | Buttons hide after 5 s. **Back** hides them, then returns to the library (playback continues). | Tap the progress bar to jump to that point. |
+| Player, controls shown | Only the main buttons show: ⏮ ⟲10 ▶ ⟳30 ⏭, Set start / Set end, Queue, ⇣ Copies. **⋯ More** shows the rest (volume, DJ, aspect, audio, subtitles, repeat, shuffle, screenshot, playlist, rotate, library). Buttons hide after 5 s. **Back** hides them, then returns to the library (playback continues). | Tap the progress bar to jump to that point. |
 | DJ mode | In the last 5–30 s of a song, the next one starts in a corner picture-in-picture (or split screen) while the sound crossfades. Select the small video, or **Switch now**, to jump to it straight away. | Same. Tap the small video to switch. |
 
 ## Features
