@@ -71,6 +71,13 @@ export class Engine {
   private pendingSeek: [number | null, number | null] = [null, null];
   private lastPos = 0;
   private surfaceGen: [number, number] = [0, 0];
+  // A deck whose video decoder failed ("Detaching surface timed out", "Player stuck playing…") can stay hung,
+  // so the next songs play on the other deck and DJ fades are paused for a minute.
+  private badUntil: [number, number] = [0, 0];
+  private loadedAt: [number, number] = [0, 0];
+  private mixStartedAt = 0;
+  private stallPos = -1;
+  private stallSince = 0;
   private retried = new Map<number, number>(); // entry id -> position it was retried at
   private ended = false;
   private message = '';
@@ -95,7 +102,7 @@ export class Engine {
       this.subs.push(p.addListener('playToEnd', () => this.onEnd(i)));
       this.subs.push(
         p.addListener('statusChange', (e: any) => {
-          if (e.status === 'error') this.onError(i, e.error?.message ?? 'error');
+          if (e.status === 'error') this.onError(i, e.error?.message ?? 'error', true);
         }),
       );
     });
@@ -219,6 +226,7 @@ export class Engine {
       return;
     }
     if (gen !== this.loadGen[i]) return; // superseded by a newer load
+    this.loadedAt[i] = Date.now();
     if (this.wantPlay[i]) p.play();
   }
 
@@ -228,6 +236,7 @@ export class Engine {
     this.deckUri[i] = null;
     this.wantPlay[i] = false;
     this.pendingSeek[i] = null;
+    this.loadedAt[i] = 0;
     try {
       p.pause();
       p.volume = 0;
@@ -379,6 +388,13 @@ export class Engine {
   playIndex(i: number, startPos = 0, paused = false) {
     if (i < 0 || i >= this.queue.length) return;
     this.cancelMix();
+    // the current deck's decoder failed: play on the other deck
+    const other = 1 - this.active;
+    if (this.isBad(this.active) && !this.isBad(other)) {
+      const bad = this.active;
+      this.active = other;
+      this.stopDeck(bad);
+    }
     const e = this.queue[i];
     this.currentId = e.id;
     this.ended = false;
@@ -650,6 +666,7 @@ export class Engine {
       this.stb.play();
     }
     this.mixing = true;
+    this.mixStartedAt = Date.now();
     this.flash(`DJ mix: next up → ${e.title}`);
   }
 
@@ -662,6 +679,8 @@ export class Engine {
     this.stopDeck(old);
     this.active = 1 - this.active;
     this.lastPos = 0;
+    this.stallSince = 0;
+    this.stallPos = -1;
     this.act.volume = this.s.volume;
     this.act.play();
     if (target >= 0) this.currentId = this.queue[target].id;
@@ -696,9 +715,14 @@ export class Engine {
     }
   }
 
-  private onError(i: number, err: string) {
+  private isBad(i: number) {
+    return Date.now() < this.badUntil[i];
+  }
+
+  private onError(i: number, err: string, fromPlayer = false) {
     // a deck that failed gets a fresh video surface, so it can play again (otherwise it stays stuck at 0:00)
     this.surfaceGen[i]++;
+    if (fromPlayer) this.badUntil[i] = Date.now() + 60000;
     if (i !== this.active) {
       if (this.mixing || this.preloadId != null) this.cancelMix();
       this.loadGen[i]++;
@@ -706,9 +730,27 @@ export class Engine {
       this.emit();
       return;
     }
+    // the old song failed during a DJ fade: just finish the fade onto the next song
+    if (this.mixing && this.deckUri[1 - i]) {
+      this.finishMix();
+      return;
+    }
     const cur = this.current;
+    // failed in its last seconds: count it as finished and go on, no retry
+    let nearEnd = false;
+    try {
+      const dd = this.decks[i].duration || 0;
+      nearEnd = dd > 0 && this.endOf(cur, dd) - this.lastPos < 20;
+    } catch {}
     this.loadGen[i]++;
     this.deckUri[i] = null;
+    if (nearEnd) {
+      const n = this.naturalNextIndex();
+      if (n != null && n !== this.index) {
+        setTimeout(() => this.playIndex(n), 300);
+        return;
+      }
+    }
     // first error on this song (often a passing decoder / surface hiccup): try it again from the same point
     if (cur && !this.retried.has(cur.id)) {
       const at = this.lastPos;
@@ -759,13 +801,35 @@ export class Engine {
       }
     }
 
+    // is the active video frozen (playing, but the position does not move)?
+    const now = Date.now();
+    let playingNow = false;
+    try {
+      playingNow = d.playing;
+    } catch {}
+    if (playingNow && Math.abs(pos - this.stallPos) < 0.05) {
+      if (!this.stallSince) this.stallSince = now;
+    } else {
+      this.stallPos = pos;
+      this.stallSince = 0;
+    }
+    const stalled = this.stallSince > 0 && now - this.stallSince > 1500;
+
+    // the video never loaded (stays at 0:00): treat it as a failed deck
+    if (dur <= 0 && this.wantPlay[this.active] && this.loadedAt[this.active] && now - this.loadedAt[this.active] > 15000) {
+      this.loadedAt[this.active] = 0;
+      this.onError(this.active, 'video did not start', true);
+      return;
+    }
+
     if (dur > 0) {
       const cur = this.current;
       const end = this.endOf(cur, dur);
       const remaining = end - pos;
       const overlap = this.s.djOverlap;
       const nxt = this.naturalNextIndex();
-      const canMix = this.s.djMode && nxt != null && nxt !== this.index && end - this.startOf(cur) > overlap + 1;
+      const canMix =
+        this.s.djMode && nxt != null && nxt !== this.index && end - this.startOf(cur) > overlap + 1 && !this.isBad(this.stbIndex);
 
       if (canMix && !this.mixing) {
         const e = this.queue[nxt!];
@@ -780,7 +844,20 @@ export class Engine {
         const ratio = Math.max(0, Math.min(1, remaining / overlap));
         d.volume = this.s.volume * Math.pow(ratio, 0.7);
         this.stb.volume = this.s.volume * Math.pow(1 - ratio, 0.7);
-        if (remaining <= 0.35) this.finishMix();
+        // finish the fade at the end, or if the old video freezes before its end (its audio is often a bit
+        // shorter than the video), or if the fade has run too long: never wait for a position that won't come
+        if (remaining <= 0.35 || (stalled && remaining < 4) || now - this.mixStartedAt > (overlap + 4) * 1000) {
+          this.finishMix();
+          this.emit();
+          return;
+        }
+      }
+
+      // without a DJ fade: a video frozen in its last seconds counts as finished
+      if (!this.mixing && !this.ended && stalled && remaining < 4) {
+        this.stallSince = 0;
+        this.onEnd(this.active);
+        return;
       }
 
       // reached the end mark (only when playing across it, so seeking past it by hand still works)
