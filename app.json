@@ -2,7 +2,7 @@
   "expo": {
     "name": "PhenoPlayer",
     "slug": "phenoplayer",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -12,7 +12,7 @@
     },
     "android": {
       "package": "com.phenolake.phenoplayer",
-      "versionCode": 2,
+      "versionCode": 3,
       "adaptiveIcon": {
         "backgroundColor": "#07090f",
         "foregroundImage": "./assets/android-icon-foreground.png"

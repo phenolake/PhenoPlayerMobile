@@ -3,7 +3,9 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import { VideoContentFit, VideoView } from 'expo-video';
 import React, { useEffect, useRef, useState } from 'react';
 import { BackHandler, FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View, ViewStyle } from 'react-native';
+import { copyState } from '../cache';
 import FocusButton from '../components/FocusButton';
+import { getMark } from '../marks';
 import { badgeFor, Engine, EngineState } from '../engine';
 import { savePlaylist } from '../playlists';
 import { C } from '../theme';
@@ -99,6 +101,10 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
   const badge = badgeFor(state.width, state.height);
   const cur = state.queue[state.index];
   const progress = state.duration > 0 ? Math.min(1, state.position / state.duration) : 0;
+  const mk = state.mark;
+  const hasMark = mk.start != null || mk.end != null;
+  const pct = (t: number) => `${Math.max(0, Math.min(100, (t / (state.duration || 1)) * 100))}%` as const;
+  const COPY_ICON: Record<string, string> = { waiting: '⏳ ', copying: '⇣ ', done: '📱 ', failed: '⚠ ', none: '' };
 
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]} pointerEvents={visible ? 'auto' : 'none'}>
@@ -193,6 +199,9 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
                 <View style={styles.bar}>
                   <View style={[styles.barFill, { width: `${progress * 100}%` }]} />
                 </View>
+                {/* start / end marks */}
+                {state.duration > 0 && mk.start != null && <View style={[styles.markTick, { left: pct(mk.start) }]} />}
+                {state.duration > 0 && mk.end != null && <View style={[styles.markTick, { left: pct(mk.end) }]} />}
               </Pressable>
               <Text style={styles.time}>{fmt(state.duration)}</Text>
             </View>
@@ -208,6 +217,24 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
               <FocusButton icon="🔉" onPress={() => engine.setVolume(s.volume - 0.1)} onFocus={poke} />
               <FocusButton icon={s.muted ? '🔇' : '🔊'} label={`${Math.round(s.volume * 100)}`} onPress={() => engine.toggleMute()} onFocus={poke} />
               <FocusButton icon="🔊" label="+" onPress={() => engine.setVolume(s.volume + 0.1)} onFocus={poke} />
+            </View>
+
+            <View style={styles.btnRow}>
+              <FocusButton
+                label={mk.start != null ? `Start ${fmt(mk.start)} ✓` : 'Set start'}
+                active={mk.start != null}
+                activeColor={C.green}
+                onPress={() => engine.markStart()}
+                onFocus={poke}
+              />
+              <FocusButton
+                label={mk.end != null ? `End ${fmt(mk.end)} ✓` : 'Set end'}
+                active={mk.end != null}
+                activeColor={C.green}
+                onPress={() => engine.markEnd()}
+                onFocus={poke}
+              />
+              {hasMark && <FocusButton label="Clear marks" onPress={() => engine.clearMarks()} onFocus={poke} />}
             </View>
 
             <View style={styles.btnRow}>
@@ -233,17 +260,21 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
           {queueOpen && (
             <View style={[styles.queue, compact && { width: '100%' }]}>
               <Text style={styles.queueHead}>Queue ({state.queue.length})</Text>
+              <Text style={styles.queueHint}>📱 copied to phone   ⇣ copying   ⏳ waiting   ✂ has start/end marks</Text>
               <FlatList
                 data={state.queue}
                 keyExtractor={(e) => String(e.id)}
                 initialScrollIndex={state.index > 3 ? state.index - 2 : undefined}
                 getItemLayout={(_, i) => ({ length: 52, offset: 52 * i, index: i })}
-                renderItem={({ item, index }) => (
+                renderItem={({ item, index }) => {
+                  const m = getMark(item.uri);
+                  const cut = m.start != null || m.end != null ? ' ✂' : '';
+                  return (
                   <View style={styles.qRow}>
                     <FocusButton
                       style={{ flex: 1 }}
                       preferredFocus={item.id === state.currentId}
-                      label={`${index + 1}. ${item.title}`}
+                      label={`${COPY_ICON[copyState(item.uri)]}${index + 1}. ${item.title}${cut}`}
                       active={item.id === state.currentId}
                       activeColor={C.green}
                       onPress={() => engine.playIndex(index)}
@@ -252,7 +283,8 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
                     <FocusButton icon="↓" onPress={() => engine.move(item.id, 1)} />
                     <FocusButton icon="✕" onPress={() => engine.remove(item.id)} />
                   </View>
-                )}
+                  );
+                }}
               />
             </View>
           )}
@@ -325,6 +357,7 @@ const styles = StyleSheet.create({
   zoneSide: { width: '22%' },
   bar: { height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.18)', overflow: 'hidden' },
   barFill: { height: '100%', backgroundColor: C.accent },
+  markTick: { position: 'absolute', top: 6, width: 3, height: 18, marginLeft: -1, borderRadius: 1, backgroundColor: C.green },
   btnRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   queue: {
     position: 'absolute',
@@ -337,7 +370,8 @@ const styles = StyleSheet.create({
     borderLeftWidth: 1,
     borderLeftColor: C.border,
   },
-  queueHead: { color: C.text, fontSize: 18, fontWeight: '800', marginBottom: 10 },
+  queueHead: { color: C.text, fontSize: 18, fontWeight: '800', marginBottom: 4 },
+  queueHint: { color: C.text2, fontSize: 12, marginBottom: 10 },
   qRow: { flexDirection: 'row', gap: 6, height: 52, alignItems: 'center' },
   toast: {
     position: 'absolute',

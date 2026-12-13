@@ -2,6 +2,7 @@
 // Works with a TV / projector remote (D-pad + OK) and with touch on phones.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, BackHandler, FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { copyState, CopyState } from '../cache';
 import FocusButton from '../components/FocusButton';
 import { Engine, EngineState } from '../engine';
 import { collectMedia, isAudio, Item, listAny } from '../media';
@@ -22,6 +23,9 @@ export default function LibraryScreen({ engine, state, onOpenPlayer }: Props) {
   const [playlists, setPlaylists] = useState<SavedPlaylist[]>([]);
   const [stack, setStack] = useState<Place[]>([]);
   const [items, setItems] = useState<Item[]>([]);
+  // copy-to-phone status of the queued videos (shown as a tag on their rows)
+  const copies = new Map<string, CopyState>(state.queue.map((e) => [e.uri, copyState(e.uri)]));
+  const copySig = [...copies].map(([u, c]) => u + c).join('|');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [direct, setDirect] = useState(false);
@@ -279,6 +283,7 @@ export default function LibraryScreen({ engine, state, onOpenPlayer }: Props) {
       ) : (
         <FlatList
           data={items}
+          extraData={copySig}
           keyExtractor={(i) => i.uri}
           initialNumToRender={20}
           ListEmptyComponent={<Text style={styles.hint}>{error || 'No folders, videos or songs here.'}</Text>}
@@ -288,6 +293,7 @@ export default function LibraryScreen({ engine, state, onOpenPlayer }: Props) {
               compact={compact}
               first={index === 0}
               current={state.queue[state.index]?.uri === item.uri}
+              copy={copies.get(item.uri)}
               onOpen={() =>
                 item.isDir ? setStack((st) => [...st, { uri: item.uri, label: item.name }]) : item.playlist ? openPlaylist(item.uri) : playFrom(item)
               }
@@ -323,7 +329,9 @@ export default function LibraryScreen({ engine, state, onOpenPlayer }: Props) {
   );
 }
 
-function Row({ item, compact, first, current, onOpen, onAdd, onNext }: { item: Item; compact: boolean; first: boolean; current: boolean; onOpen: () => void; onAdd: () => void; onNext: () => void }) {
+const COPY_TAG: Partial<Record<CopyState, string>> = { waiting: 'QUEUED', copying: 'COPYING…', done: 'ON PHONE', failed: 'COPY FAILED' };
+
+function Row({ item, compact, first, current, copy, onOpen, onAdd, onNext }: { item: Item; compact: boolean; first: boolean; current: boolean; copy?: CopyState; onOpen: () => void; onAdd: () => void; onNext: () => void }) {
   const [focused, setFocused] = useState(false);
   const icon = item.isDir ? '📁' : item.playlist ? '☰' : isAudio(item.name) ? '♪' : '🎬';
   const media = !item.isDir && !item.playlist;
@@ -341,6 +349,9 @@ function Row({ item, compact, first, current, onOpen, onAdd, onNext }: { item: I
         <Text style={[styles.rowName, current && { color: C.green }]} numberOfLines={compact ? 2 : 1}>
           {item.name}
         </Text>
+        {media && !!copy && !!COPY_TAG[copy] && (
+          <Text style={[styles.ext, { color: copy === 'failed' ? C.accent2 : C.green, borderColor: copy === 'failed' ? C.accent2 : C.green }]}>{COPY_TAG[copy]}</Text>
+        )}
         {media && !!item.sub && <Text style={styles.ext}>SUB</Text>}
         {!item.isDir && !compact && <Text style={styles.ext}>{item.ext.toUpperCase()}</Text>}
       </Pressable>

@@ -3,7 +3,8 @@
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import type { VideoPlayer } from 'expo-video';
-import { localCopy, needsCopy } from './cache';
+import { copyFolderLabel, localCopy, needsCopy, onCopyChange, onLowSpace, prefetch, unprefetch } from './cache';
+import { getMark, Mark, setMark } from './marks';
 import { Cue, cueAt, loadSubtitles } from './subtitles';
 import { findSubFor, Item, nameOf, titleOf } from './media';
 import { DjView, Settings, saveSettings } from './settings';
@@ -11,6 +12,12 @@ import { DjView, Settings, saveSettings } from './settings';
 const TICK_MS = 200;
 const PRELOAD_LEAD = 12; // seconds before the mix starts to preload the next song
 const OVERLAP_STEPS = [5, 10, 15, 20, 25, 30];
+
+function clock(t: number) {
+  const m = Math.floor(t / 60);
+  const sec = Math.floor(t % 60);
+  return `${m}:${String(sec).padStart(2, '0')}`;
+}
 
 export type Entry = { id: number; uri: string; title: string; sub?: string };
 
@@ -43,6 +50,7 @@ export type EngineState = {
   subText: string;
   hasExtSub: boolean;
   settings: Settings;
+  mark: Mark; // start / end marks of the current video
 };
 
 export class Engine {
@@ -59,7 +67,8 @@ export class Engine {
   private wantPlay = [false, false];
   private mixing = false;
   private preloadId: number | null = null;
-  private pendingSeek: number | null = null;
+  private pendingSeek: [number | null, number | null] = [null, null];
+  private lastPos = 0;
   private ended = false;
   private message = '';
   private messageTimer: any = null;
@@ -87,6 +96,8 @@ export class Engine {
         }),
       );
     });
+    this.subs.push({ remove: onCopyChange(() => this.emit()) as () => void });
+    onLowSpace(() => this.flash('Phone storage almost full — stopped copying queued videos'));
     this.snapshot = this.buildState();
     this.timer = setInterval(() => this.tick(), TICK_MS);
   }
@@ -116,6 +127,7 @@ export class Engine {
       dur = act.duration || 0;
       pos = act.currentTime || 0;
     } catch {}
+    const cur = this.current;
     return {
       queue: this.queue,
       currentId: this.currentId,
@@ -127,13 +139,14 @@ export class Engine {
       idle: !this.deckUri[this.active],
       mixing: this.mixing,
       mixNext: nxt,
-      mixCountdown: Math.max(0, Math.ceil(dur - pos)),
+      mixCountdown: Math.max(0, Math.ceil(this.endOf(cur, dur) - pos)),
       width: size?.width ?? 0,
       height: size?.height ?? 0,
       message: this.message,
       subText: this.s.extSubs && this.cues.length && this.cuesFor === this.currentId ? cueAt(this.cues, pos - this.s.subDelay) : '',
       hasExtSub: this.cues.length > 0 && this.cuesFor === this.currentId,
       settings: this.s,
+      mark: cur ? getMark(cur.uri) : {},
     };
   }
 
@@ -166,9 +179,12 @@ export class Engine {
     return 1 - this.active;
   }
 
-  private async load(i: number, entry: Entry, paused: boolean, volume: number) {
+  private async load(i: number, entry: Entry, paused: boolean, volume: number, startPos?: number) {
     const p = this.decks[i];
     const gen = ++this.loadGen[i];
+    // start at the given position, else at the video's start mark (applied by tick() once the video has loaded)
+    const at = startPos != null && startPos > 1 ? startPos : getMark(entry.uri).start ?? 0;
+    this.pendingSeek[i] = at > 0 ? at : null;
     this.deckUri[i] = entry.uri;
     this.wantPlay[i] = !paused;
     p.volume = volume;
@@ -178,7 +194,7 @@ export class Engine {
       let src = entry.uri;
       if (needsCopy(src)) {
         // copy the NAS/drive file to the temp folder first (skipped if it is already there), then play the local copy
-        const hint = setTimeout(() => gen === this.loadGen[i] && this.flash(`Copying to temp: ${entry.title}…`), 600);
+        const hint = setTimeout(() => gen === this.loadGen[i] && this.flash(`Copying to ${copyFolderLabel()}: ${entry.title}…`), 600);
         try {
           src = await localCopy(src);
         } finally {
@@ -200,6 +216,7 @@ export class Engine {
     this.loadGen[i]++;
     this.deckUri[i] = null;
     this.wantPlay[i] = false;
+    this.pendingSeek[i] = null;
     try {
       p.pause();
       p.volume = 0;
@@ -256,14 +273,19 @@ export class Engine {
     if (mode !== 'end' && idx >= 0) this.queue = [...this.queue.slice(0, idx + 1), ...entries, ...this.queue.slice(idx + 1)];
     else this.queue = [...this.queue, ...entries];
     this.checkPreload();
+    // copy the added videos to the phone now, so they are ready when their turn comes
+    const copying = prefetch(entries.map((e) => e.uri));
     if (mode === 'now' || this.idle) {
       this.playIndex(this.queue.findIndex((e) => e.id === entries[0].id));
     } else {
-      this.flash(entries.length === 1 ? `Added: ${entries[0].title}` : `Added ${entries.length} files`);
+      const what = entries.length === 1 ? `Added: ${entries[0].title}` : `Added ${entries.length} files`;
+      this.flash(copying ? `${what} — copying to ${copyFolderLabel()}…` : what);
     }
   }
 
   remove(id: number) {
+    const gone = this.queue.find((e) => e.id === id);
+    if (gone && !this.queue.some((e) => e.id !== id && e.uri === gone.uri)) unprefetch([gone.uri]);
     if (this.currentId === id) {
       this.lastIndexHint = this.index;
       this.currentId = null;
@@ -285,6 +307,7 @@ export class Engine {
   }
 
   clear() {
+    unprefetch(this.queue.map((e) => e.uri));
     this.stop();
     this.queue = [];
     this.currentId = null;
@@ -340,8 +363,8 @@ export class Engine {
     const e = this.queue[i];
     this.currentId = e.id;
     this.ended = false;
-    this.load(this.active, e, paused, this.s.volume);
-    this.pendingSeek = startPos > 1 ? startPos : null;
+    this.lastPos = 0;
+    this.load(this.active, e, paused, this.s.volume, startPos);
     this.loadCues(e);
     this.emit();
   }
@@ -355,11 +378,12 @@ export class Engine {
 
   prev() {
     const pos = this.act.currentTime || 0;
-    if (pos > 3 && !this.idle) return this.seek(0);
+    const start = this.startOf(this.current);
+    if (pos > start + 3 && !this.idle) return this.seek(start);
     const idx = this.index;
     if (idx > 0) this.playIndex(idx - 1);
     else if (idx === 0 && this.s.repeat === 'all' && this.queue.length) this.playIndex(this.queue.length - 1);
-    else this.seek(0);
+    else this.seek(start);
   }
 
   togglePause() {
@@ -369,7 +393,7 @@ export class Engine {
     }
     if (this.ended) {
       this.ended = false;
-      this.seek(0);
+      this.seek(this.startOf(this.current));
       this.act.play();
       return;
     }
@@ -387,7 +411,6 @@ export class Engine {
     this.cancelMix();
     this.stopDeck(0);
     this.stopDeck(1);
-    this.pendingSeek = null;
     this.emit();
   }
 
@@ -395,12 +418,60 @@ export class Engine {
     if (this.mixing) this.cancelMix();
     this.ended = false;
     this.act.currentTime = Math.max(0, pos);
+    this.lastPos = Math.max(0, pos);
     this.emit();
+  }
+
+  // -------------------------------------------------------------- marks
+  private startOf(e: Entry | null) {
+    return e ? getMark(e.uri).start ?? 0 : 0;
+  }
+
+  /** Where the song is treated as finished: its end mark, or the real end. */
+  private endOf(e: Entry | null, dur: number) {
+    const end = e ? getMark(e.uri).end : undefined;
+    return end != null && dur > 0 && end < dur ? end : dur;
+  }
+
+  /** Set the start mark at the current position: next time this video starts here. */
+  markStart() {
+    const e = this.current;
+    if (!e || this.idle) return this.flash('Nothing playing');
+    const pos = this.act.currentTime || 0;
+    const m = getMark(e.uri);
+    if (m.end != null && pos >= m.end - 1) return this.flash('Start must be before the end mark');
+    setMark(e.uri, { ...m, start: pos });
+    this.flash(`Start marked at ${clock(pos)} — this video will start here`);
+  }
+
+  /** Set the end mark at the current position: the next song starts (or DJ-mixes in) here. */
+  markEnd() {
+    const e = this.current;
+    if (!e || this.idle) return this.flash('Nothing playing');
+    const pos = this.act.currentTime || 0;
+    const m = getMark(e.uri);
+    if (pos <= (m.start ?? 0) + 1) return this.flash('End must be after the start mark');
+    setMark(e.uri, { ...m, end: pos });
+    this.checkPreload();
+    this.flash(`End marked at ${clock(pos)}`);
+  }
+
+  clearMarks() {
+    const e = this.current;
+    if (!e) return;
+    setMark(e.uri, {});
+    this.flash('Start / end marks cleared');
+  }
+
+  /** Jump to the start mark (or the beginning). */
+  toStart() {
+    this.seek(this.startOf(this.current));
   }
 
   seekBy(delta: number) {
     if (this.mixing) this.cancelMix();
     this.ended = false;
+    this.lastPos = Math.max(0, (this.act.currentTime || 0) + delta);
     this.act.seekBy(delta);
     this.emit();
   }
@@ -571,6 +642,7 @@ export class Engine {
     this.preloadId = null;
     this.stopDeck(old);
     this.active = 1 - this.active;
+    this.lastPos = 0;
     this.act.volume = this.s.volume;
     this.act.play();
     if (target >= 0) this.currentId = this.queue[target].id;
@@ -598,7 +670,7 @@ export class Engine {
       this.flash('End of queue');
     } else if (n === this.index) {
       this.ended = false;
-      this.seek(0);
+      this.seek(this.startOf(this.current));
       this.act.play();
     } else {
       this.playIndex(n);
@@ -633,16 +705,31 @@ export class Engine {
     } catch {
       return;
     }
-    if (this.pendingSeek != null && dur > 0) {
-      if (this.pendingSeek < dur - 2) d.currentTime = this.pendingSeek;
-      this.pendingSeek = null;
+    // seek each deck to its start position as soon as its video has loaded
+    for (const i of [0, 1]) {
+      const at = this.pendingSeek[i];
+      if (at == null || !this.deckUri[i]) continue;
+      let dd = 0;
+      try {
+        dd = this.decks[i].duration || 0;
+      } catch {}
+      if (dd > 0) {
+        if (at < dd - 2) this.decks[i].currentTime = at;
+        this.pendingSeek[i] = null;
+        if (i === this.active && at < dd - 2) {
+          pos = at;
+          this.lastPos = at;
+        }
+      }
     }
 
     if (dur > 0) {
-      const remaining = dur - pos;
+      const cur = this.current;
+      const end = this.endOf(cur, dur);
+      const remaining = end - pos;
       const overlap = this.s.djOverlap;
       const nxt = this.naturalNextIndex();
-      const canMix = this.s.djMode && nxt != null && nxt !== this.index && dur > overlap + 1;
+      const canMix = this.s.djMode && nxt != null && nxt !== this.index && end - this.startOf(cur) > overlap + 1;
 
       if (canMix && !this.mixing) {
         const e = this.queue[nxt!];
@@ -659,7 +746,17 @@ export class Engine {
         this.stb.volume = this.s.volume * Math.pow(1 - ratio, 0.7);
         if (remaining <= 0.35) this.finishMix();
       }
+
+      // reached the end mark (only when playing across it, so seeking past it by hand still works)
+      if (!this.mixing && end < dur && !this.ended && this.pendingSeek[this.active] == null && this.lastPos < end && pos >= end) {
+        this.lastPos = pos;
+        const n = this.naturalNextIndex();
+        if (n == null) d.pause();
+        this.onEnd(this.active);
+        return;
+      }
     }
+    this.lastPos = pos;
 
     // remember where we are every ~5 s so the next launch resumes here
     if (++this.saveCounter >= 25) {

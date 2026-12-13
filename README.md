@@ -52,7 +52,9 @@ The phone or projector must be on the same Wi-Fi as the NAS.
 ## Features
 
 - **Playback:** 4K / 1080p / 720p badge in the top-left corner (toggle **4K badge**). Fit / Fill / Stretch. **Rotate** on phones: auto / wide / tall.
+- **Start / end marks:** while a video plays, **Set start** and **Set end** save the current position for that video. From then on it always starts at the start mark, and at the end mark the next song starts (or DJ-mixes in, so the crossfade happens before the end mark). The marks show as green ticks on the progress bar and ✂ in the queue; **Clear marks** removes them. ⏮ jumps back to the start mark. Marks are kept per file in the app's storage, so they work from the library, the queue and playlists.
 - **Queue:** shuffle, repeat off / all / one. Reorder or remove items in the **Queue** panel.
+- **Copy to phone on queue:** **Next / + Queue** starts copying the video to `Download/temp` on the phone straight away, one file at a time in queue order (📱 copied, ⇣ copying, ⏳ waiting in the queue panel; ON PHONE / COPYING… tags in the library). Playing a NAS or SSD video also copies it there first. Copies are **never deleted by the app** — delete them yourself from `Download/temp` with a file manager. Copying stops if less than 500 MB is left on the phone. Without **All files access** the app cannot write to Download and uses its own cache folder instead.
 - **Playlists:** **Save playlist** stores the queue as a `.m3u`. Saved playlists are listed in the library, and any `.m3u` on the drive opens with **OK** or a tap.
 - **Subtitles:** a `.srt / .vtt / .ass / .ssa` with the same name as the video (`movie.srt`, `movie.en.srt`) loads automatically and shows a **SUB** tag in the library. **Subs** cycles subtitle file → subtitles inside the file → off. **Sub − / Sub +** shift the timing by 100 ms.
 - **Tracks:** the **Audio** button switches between multi-language audio tracks.
@@ -75,7 +77,8 @@ src/screens/LibraryScreen.tsx   drives, folders, file browser
 src/screens/PlayerScreen.tsx    fullscreen player, DJ stage, controls, queue panel
 src/media.ts                 folder listing, media types (port of library.py)
 src/nas.ts                   NAS browsing over Wi-Fi
-src/cache.ts                 NAS files are copied to a temp folder before playing
+src/cache.ts                 NAS / SSD videos are copied to Download/temp (on queue and before playing)
+src/marks.ts                 start / end marks per video
 nas/phenoplayer.php          helper to copy into NASFlow on the NAS
 src/storageAccess.ts         SSD access: all-files permission or folder picker
 src/settings.ts              settings saved in the app's storage
