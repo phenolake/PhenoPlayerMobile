@@ -203,7 +203,7 @@ export class Engine {
         // copy the NAS/drive file to the temp folder first (skipped if it is already there), then play the local copy
         const hint = setTimeout(() => gen === this.loadGen[i] && this.flash(`Copying to ${copyFolderLabel()}: ${entry.title}…`), 600);
         try {
-          src = await localCopy(src);
+          src = await localCopy(src, entry.title);
         } finally {
           clearTimeout(hint);
         }
@@ -281,7 +281,7 @@ export class Engine {
     else this.queue = [...this.queue, ...entries];
     this.checkPreload();
     // copy the added videos to the phone now, so they are ready when their turn comes
-    const copying = prefetch(entries.map((e) => e.uri));
+    const copying = prefetch(entries.map((e) => ({ uri: e.uri, title: e.title })));
     if (mode === 'now' || this.idle) {
       this.playIndex(this.queue.findIndex((e) => e.id === entries[0].id));
     } else {

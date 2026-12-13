@@ -2,7 +2,8 @@
 // Works with a TV / projector remote (D-pad + OK) and with touch on phones.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, BackHandler, FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { copyState, CopyState } from '../cache';
+import { copyState, CopyState, getCopyJobs } from '../cache';
+import CopiesPanel from '../components/CopiesPanel';
 import FocusButton from '../components/FocusButton';
 import { Engine, EngineState } from '../engine';
 import { collectMedia, isAudio, Item, listAny } from '../media';
@@ -23,6 +24,10 @@ export default function LibraryScreen({ engine, state, onOpenPlayer }: Props) {
   const [playlists, setPlaylists] = useState<SavedPlaylist[]>([]);
   const [stack, setStack] = useState<Place[]>([]);
   const [items, setItems] = useState<Item[]>([]);
+  const [copiesOpen, setCopiesOpen] = useState(false);
+  const jobs = getCopyJobs();
+  const pendingCopies = jobs.filter((j) => j.state === 'waiting' || j.state === 'copying' || j.state === 'paused').length;
+  const copyingNow = jobs.find((j) => j.state === 'copying');
   // copy-to-phone status of the queued videos (shown as a tag on their rows)
   const copies = new Map<string, CopyState>(state.queue.map((e) => [e.uri, copyState(e.uri)]));
   const copySig = [...copies].map(([u, c]) => u + c).join('|');
@@ -91,6 +96,10 @@ export default function LibraryScreen({ engine, state, onOpenPlayer }: Props) {
   // Remote / phone BACK goes up one folder
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (copiesOpen) {
+        setCopiesOpen(false);
+        return true;
+      }
       if (stack.length) {
         setStack((st) => st.slice(0, -1));
         return true;
@@ -102,7 +111,7 @@ export default function LibraryScreen({ engine, state, onOpenPlayer }: Props) {
       return false;
     });
     return () => sub.remove();
-  }, [stack.length, state.currentId]);
+  }, [stack.length, state.currentId, copiesOpen]);
 
   const openRoot = (r: Place) => setStack([{ uri: r.uri, label: r.label }]);
 
@@ -223,6 +232,17 @@ export default function LibraryScreen({ engine, state, onOpenPlayer }: Props) {
         <FocusButton icon="＋" label={s.nas.length ? 'Add another NAS' : 'Add NAS (192.168.1.37)'} onPress={() => setNasOpen(true)} />
       )}
 
+      <Text style={styles.section}>COPY TO PHONE</Text>
+      <FocusButton
+        label={
+          pendingCopies
+            ? `⇣ Copies: ${pendingCopies} pending${copyingNow && copyingNow.total ? ` (${Math.round((copyingNow.bytes / copyingNow.total) * 100)}%)` : ''}`
+            : `⇣ Copies${jobs.length ? ` (${jobs.length})` : ''}`
+        }
+        active={copiesOpen}
+        onPress={() => setCopiesOpen((c) => !c)}
+      />
+
       <Text style={styles.section}>PLAYLISTS</Text>
       {!playlists.length && <Text style={styles.hintLeft}>Save the queue from the player (Save playlist), or open any .m3u on the drive.</Text>}
       {playlists.map((p) => (
@@ -324,12 +344,13 @@ export default function LibraryScreen({ engine, state, onOpenPlayer }: Props) {
           {browser}
         </>
       )}
+      {copiesOpen && <CopiesPanel compact={compact} onClose={() => setCopiesOpen(false)} />}
       {!!state.message && <Text style={styles.toast}>{state.message}</Text>}
     </View>
   );
 }
 
-const COPY_TAG: Partial<Record<CopyState, string>> = { waiting: 'QUEUED', copying: 'COPYING…', done: 'ON PHONE', failed: 'COPY FAILED' };
+const COPY_TAG: Partial<Record<CopyState, string>> = { waiting: 'COPY QUEUED', copying: 'COPYING…', paused: 'COPY PAUSED', done: 'ON PHONE', failed: 'COPY FAILED' };
 
 function Row({ item, compact, first, current, copy, onOpen, onAdd, onNext }: { item: Item; compact: boolean; first: boolean; current: boolean; copy?: CopyState; onOpen: () => void; onAdd: () => void; onNext: () => void }) {
   const [focused, setFocused] = useState(false);

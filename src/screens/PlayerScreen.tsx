@@ -3,7 +3,8 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import { VideoContentFit, VideoView } from 'expo-video';
 import React, { useEffect, useRef, useState } from 'react';
 import { BackHandler, FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View, ViewStyle } from 'react-native';
-import { copyState } from '../cache';
+import { copyState, getCopyJobs } from '../cache';
+import CopiesPanel from '../components/CopiesPanel';
 import FocusButton from '../components/FocusButton';
 import { getMark } from '../marks';
 import { badgeFor, Engine, EngineState } from '../engine';
@@ -28,6 +29,8 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
   const s = state.settings;
   const [controls, setControls] = useState(true);
   const [queueOpen, setQueueOpen] = useState(false);
+  const [copiesOpen, setCopiesOpen] = useState(false);
+  const pendingCopies = getCopyJobs().filter((j) => j.state === 'waiting' || j.state === 'copying' || j.state === 'paused').length;
   const [catcherKey, setCatcherKey] = useState(0);
   const [barW, setBarW] = useState(1);
   const [rotate, setRotate] = useState<'auto' | 'landscape' | 'portrait'>('auto');
@@ -61,7 +64,7 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
   const poke = () => {
     clearTimeout(hideTimer.current);
     hideTimer.current = setTimeout(() => {
-      if (!queueOpen) setControls(false);
+      if (!queueOpen && !copiesOpen) setControls(false);
     }, HIDE_MS);
   };
 
@@ -71,11 +74,15 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
       poke();
     }
     return () => clearTimeout(hideTimer.current);
-  }, [visible, queueOpen]);
+  }, [visible, queueOpen, copiesOpen]);
 
   useEffect(() => {
     if (!visible) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (copiesOpen) {
+        setCopiesOpen(false);
+        return true;
+      }
       if (queueOpen) {
         setQueueOpen(false);
         return true;
@@ -88,7 +95,7 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
       return true;
     });
     return () => sub.remove();
-  }, [visible, queueOpen, controls]);
+  }, [visible, queueOpen, copiesOpen, controls]);
 
   // ---- stage layout: which deck is fullscreen, which is the small / split one
   const main = state.active;
@@ -104,7 +111,7 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
   const mk = state.mark;
   const hasMark = mk.start != null || mk.end != null;
   const pct = (t: number) => `${Math.max(0, Math.min(100, (t / (state.duration || 1)) * 100))}%` as const;
-  const COPY_ICON: Record<string, string> = { waiting: '⏳ ', copying: '⇣ ', done: '📱 ', failed: '⚠ ', none: '' };
+  const COPY_ICON: Record<string, string> = { waiting: '⏳ ', copying: '⇣ ', paused: '⏸ ', done: '📱 ', failed: '⚠ ', cancelled: '', none: '' };
 
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]} pointerEvents={visible ? 'auto' : 'none'}>
@@ -252,7 +259,13 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
               <FocusButton label="📷 Screenshot" onPress={() => engine.screenshot()} onFocus={poke} />
               <FocusButton label="Save playlist" onPress={savePl} onFocus={poke} />
               <FocusButton label={rotate === 'auto' ? 'Rotate: auto' : rotate === 'landscape' ? 'Rotate: wide' : 'Rotate: tall'} onPress={cycleRotate} onFocus={poke} />
-              <FocusButton label="Queue" active={queueOpen} onPress={() => setQueueOpen((q) => !q)} onFocus={poke} />
+              <FocusButton label="Queue" active={queueOpen} onPress={() => { setCopiesOpen(false); setQueueOpen((q) => !q); }} onFocus={poke} />
+              <FocusButton
+                label={pendingCopies ? `⇣ Copies (${pendingCopies})` : '⇣ Copies'}
+                active={copiesOpen}
+                onPress={() => { setQueueOpen(false); setCopiesOpen((c) => !c); }}
+                onFocus={poke}
+              />
               <FocusButton label="Library" onPress={onOpenLibrary} onFocus={poke} />
             </View>
           </View>
@@ -260,7 +273,7 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
           {queueOpen && (
             <View style={[styles.queue, compact && { width: '100%' }]}>
               <Text style={styles.queueHead}>Queue ({state.queue.length})</Text>
-              <Text style={styles.queueHint}>📱 copied to phone   ⇣ copying   ⏳ waiting   ✂ has start/end marks</Text>
+              <Text style={styles.queueHint}>📱 on phone   ⇣ copying   ⏳ waiting   ⏸ paused   ✂ has start/end marks</Text>
               <FlatList
                 data={state.queue}
                 keyExtractor={(e) => String(e.id)}
@@ -290,6 +303,8 @@ export default function PlayerScreen({ engine, state, visible, onOpenLibrary }: 
           )}
         </View>
       )}
+
+      {copiesOpen && controls && visible && <CopiesPanel compact={compact} onClose={() => setCopiesOpen(false)} />}
 
       {!!state.message && <Text style={styles.toast}>{state.message}</Text>}
     </View>
